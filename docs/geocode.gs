@@ -5,6 +5,9 @@
  * file, paste this in, save, and reload the sheet. If the project already has
  * an onOpen function, move the createMenu lines into it instead, because only
  * one onOpen can run.
+ *
+ * The next line limits the script's access to this spreadsheet.
+ * @OnlyCurrentDoc
  */
 function onOpen() {
   SpreadsheetApp.getUi()

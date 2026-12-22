@@ -59,6 +59,10 @@ is visible to every visitor, so keep it restricted to these sites and to the Goo
 
 `npm run deploy` lints, tests, builds, and pushes `build` to the `gh-pages` branch. `public/CNAME` holds the custom domain.
 
+The build adds a Content Security Policy that only allows the hosts listed in `vite.config.js`. If you add a new outside
+service, such as another map provider, add its host there. The dev server does not apply the policy, so check with
+`npm run build && npm run preview`.
+
 ### Contributors
 
 - [Kaveh Karimi (ka7eh)](https://github.com/ka7eh)
