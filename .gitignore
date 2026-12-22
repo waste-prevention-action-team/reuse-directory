@@ -1,7 +1,3 @@
+node_modules/
 build/
-data/
-env/
-resources/
-
-config.js*
 npm-debug.log
