@@ -1,105 +1,104 @@
-import React from 'react'
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
-
-import markerShadowImage from 'leaflet/dist/images/marker-shadow.png'
-import markerImage from '../images/map-marker-alt-solid.svg'
+import { LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import { useEffect, useRef } from 'react'
 
 import CONFIG from '../config'
-import { cleanUrl } from '../utils'
+import { websiteUrl } from '../links'
 
-export const MapContext = React.createContext(null)
+setWorkerUrl(workerUrl)
 
-class Map {
-    constructor() {
-        this.map = L.map('Map', {
-            center: CONFIG.map.center,
-            zoom: CONFIG.map.zoom,
-            layers: [L.tileLayer(...CONFIG.map.basemap)],
-            zoomControl: false,
-            preferCanvas: true
-        })
+const PIN = '<svg viewBox="0 0 384 512" width="26" height="35" aria-hidden="true"><path fill="currentColor" stroke="#333" stroke-width="12" d="M192 8C90 8 8 90 8 192c0 77 27 99 165 299a24 24 0 0 0 38 0C349 291 376 269 376 192 376 90 294 8 192 8z"/><circle cx="192" cy="192" r="72" fill="#fff"/></svg>'
 
-        L.control.zoom({
-            position: 'topright'
-        }).addTo(this.map)
+const NEARBY_DEGREES = 1
 
-        this.markersLayer = L.featureGroup([]).addTo(this.map)
-        this.repairMarkersLayer = L.featureGroup([]).addTo(this.map)
+/** A mail-in place across the country should not zoom the map out to the whole continent. */
+const isNearby = ([lng, lat]) => (
+    Math.abs(lng - CONFIG.map.center[0]) < NEARBY_DEGREES && Math.abs(lat - CONFIG.map.center[1]) < NEARBY_DEGREES
+)
+
+const popupContent = ({ location, types }) => {
+    const root = document.createElement('div')
+    const add = (tag, text) => {
+        const node = document.createElement(tag)
+        node.textContent = text
+        root.append(node)
+        return node
     }
-
-    destroy = () => {
-        this.map.off()
-        this.map.remove()
+    add('h3', location.name)
+    if (types.length) add('p', types.join(' · ')).className = 'popup-types'
+    if (location.address) add('p', location.address)
+    if (location.phone) add('p', location.phone)
+    if (location.website) {
+        const link = document.createElement('a')
+        link.href = websiteUrl(location.website)
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.textContent = location.website
+        add('p', '').append(link)
     }
-
-    getMarkerIcon = (color) => (
-        L.icon({
-            iconUrl: `data:image/svg+xml;base64,${btoa(markerImage.replace('currentColor', color))}`,
-            shadowUrl: markerShadowImage,
-            iconSize: [25, 41],
-            iconAnchor: [12, 41],
-            popupAnchor: [1, -34],
-            tooltipAnchor: [16, -28],
-            shadowSize: [41, 41],
-            className: color
-        })
-    )
-
-    renderLocationPopupContent = ({
-        Location,
-        Address,
-        Phone,
-        Website,
-        Email,
-        Hours,
-        Notes,
-        wpTypes = []
-    }) => {
-        const icons = wpTypes.map((wpType) => (
-            `<i class="${CONFIG.icons[wpType].color} ${CONFIG.icons[wpType].name} circular inverted icon"></i>`
-        ))
-        return `
-        <div class="ui fluid card">
-            <div class="content">
-                <div class="header">${Location || ''}</div>
-                <div class="meta">
-                    ${Address ? `<div><b>Address: </b>${Address}</div>` : ''}
-                    ${Phone ? `<div><b>Phone: </b>${Phone}</div>` : ''}
-                    ${Website ? `<div><b>Website: </b><a href=${cleanUrl(Website)} target="blank">${Website}</a></div>` : ''}
-                    ${Email ? `<div><b>Email: </b>${Email}</div>` : ''}
-                    ${Hours ? `<div><b>Hours: </b>${Hours}</div>` : ''}
-                </div>
-                <div class="description">${Notes || ''}</div>
-            </div>
-            <div class="extra right aligned content">
-                ${icons.join('')}
-            </div>
-        </div>
-    `
-    }
-
-    addLocationMaker = (location, markersGroup = this.markersLayer) => {
-        if (location.LatLng) {
-            const marker = L.marker(
-                location.LatLng.split(','),
-                { icon: this.getMarkerIcon('gold') }
-            )
-            marker.addTo(markersGroup)
-            marker.bindPopup(this.renderLocationPopupContent(location))
-            return marker
-        }
-        return null
-    }
-
-    zoomToMarkersBound = () => {
-        const bounds = this.markersLayer.getBounds()
-        if (Object.keys(bounds).length) {
-            this.map.fitBounds(bounds)
-        } else {
-            this.map.setView(CONFIG.map.center, CONFIG.map.zoom)
-        }
-    }
+    if (location.hours) add('p', location.hours)
+    return root
 }
 
-export default Map
+export default function Map({ pins, activeId, selected }) {
+    const containerRef = useRef(null)
+    const mapRef = useRef(null)
+    const markersRef = useRef({})
+
+    useEffect(() => {
+        // Throws without WebGL2; the surrounding ErrorBoundary shows a message.
+        const map = new MapLibreMap({
+            container: containerRef.current,
+            style: CONFIG.map.style,
+            center: CONFIG.map.center,
+            zoom: CONFIG.map.zoom,
+            dragRotate: false,
+            pitchWithRotate: false
+        })
+        map.touchZoomRotate.disableRotation()
+        map.addControl(new NavigationControl({ showCompass: false }), 'top-right')
+        map.on('error', ({ error }) => console.warn('Map:', error?.message))
+        mapRef.current = map
+        return () => map.remove()
+    }, [])
+
+    useEffect(() => {
+        const map = mapRef.current
+        const bounds = new LngLatBounds()
+        const markers = {}
+        pins.places.forEach((place) => {
+            const { id, name, coordinates } = place.location
+            if (!coordinates) return
+            const element = document.createElement('div')
+            element.className = 'pin'
+            element.style.color = pins.color
+            element.innerHTML = PIN
+            element.title = name
+            markers[id] = new Marker({ element, anchor: 'bottom' })
+                .setLngLat(coordinates)
+                .setPopup(new Popup({ offset: 34, maxWidth: '300px' }).setDOMContent(popupContent(place)))
+                .addTo(map)
+            if (isNearby(coordinates)) bounds.extend(coordinates)
+        })
+        markersRef.current = markers
+        if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 60, maxZoom: 15 })
+        return () => Object.values(markers).forEach((marker) => marker.remove())
+    }, [pins])
+
+    useEffect(() => {
+        const element = markersRef.current[activeId]?.getElement()
+        element?.classList.add('active')
+        return () => element?.classList.remove('active')
+    }, [activeId, pins])
+
+    useEffect(() => {
+        const marker = markersRef.current[selected?.id]
+        if (!marker) return
+        Object.values(markersRef.current).forEach((other) => other.getPopup().remove())
+        mapRef.current.easeTo({ center: marker.getLngLat() })
+        marker.togglePopup()
+    }, [selected])
+
+    return <div ref={containerRef} className="map" />
+}
